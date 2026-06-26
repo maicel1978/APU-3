@@ -1,0 +1,22 @@
+# Dependencias
+node_modules/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Entorno
+.env
+.env.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# Temporales
+*.tmp
+*.swp
+
+# Netlify / Vercel
+.netlify/
+.vercel/

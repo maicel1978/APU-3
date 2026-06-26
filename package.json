@@ -1,0 +1,25 @@
+{
+  "name": "apu-03",
+  "version": "1.0.0",
+  "description": "APU-03 — Refinamiento de Hablantes y Enriquecimiento de Microdatos",
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node tests/core-smoke.mjs && node tests/static-audit.mjs",
+    "audit": "node tests/static-audit.mjs"
+  },
+  "keywords": [
+    "apu",
+    "salud-publica",
+    "transcripcion",
+    "hablantes",
+    "investigacion-cualitativa",
+    "local-first"
+  ],
+  "author": "APU Ecosystem",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/maicel1978/APU-03.git"
+  }
+}
