@@ -1,6 +1,6 @@
 /**
  * speaker-form.js
- * Formulario avanzado de hablantes y covariables
+ * Formulario contextual de hablantes y covariables
  */
 
 export function createSpeakerForm(container, onCovariateChange, onSpeakerRename) {
@@ -8,19 +8,22 @@ export function createSpeakerForm(container, onCovariateChange, onSpeakerRename)
     const hasMultipleSpeakers = session.speakers && session.speakers.length > 1;
     const hasMasterVariables = session.masterVariables && session.masterVariables.length > 0;
 
-    // La sección completa de Hablantes y Covariables solo se muestra si:
-    // - Hay más de un hablante, Y
-    // - El usuario cargó explícitamente un archivo maestro de variables
-    if (!hasMultipleSpeakers || !hasMasterVariables) {
+    // En sesiones de un solo hablante se mantiene el modo básico: sin panel de hablantes ni covariables.
+    if (!hasMultipleSpeakers) {
       container.innerHTML = '';
       return;
     }
 
     container.innerHTML = `
-      <h3 style="margin-top:32px; margin-bottom:12px;">Hablantes y Covariables</h3>
+      <h3 style="margin-top:32px; margin-bottom:12px;">Hablantes</h3>
       <p style="color:#666; font-size:0.9rem; margin-bottom:16px;">
-        Edita el nombre del hablante y añade datos importantes para el análisis.
+        Revisa y renombra los hablantes detectados. Las covariables solo aparecen si cargaste un archivo maestro de variables.
       </p>
+      ${!hasMasterVariables ? `
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;margin-bottom:16px;color:#475569;font-size:0.9rem;">
+          Modo básico: covariables ocultas. Si tu estudio requiere variables clínicas, carga el archivo maestro en la sección opcional avanzada.
+        </div>
+      ` : ''}
     `;
 
     speakers.forEach(speaker => {
@@ -43,7 +46,8 @@ export function createSpeakerForm(container, onCovariateChange, onSpeakerRename)
           if (variable.categories && variable.categories.length > 0) {
             let options = `<option value="">—</option>`;
             variable.categories.forEach(cat => {
-              options += `<option value="${cat.label}">${cat.label}</option>`;
+              const selected = String(currentValue) === String(cat.label) ? ' selected' : '';
+              options += `<option value="${cat.label}"${selected}>${cat.label}</option>`;
             });
             fieldsHTML += `
               <div>
@@ -54,7 +58,7 @@ export function createSpeakerForm(container, onCovariateChange, onSpeakerRename)
               </div>
             `;
           } else {
-            const inputType = variable.type === 'cuantitativa' ? 'number' : 'text';
+            const inputType = String(variable.type || '').toLowerCase().includes('cuantitativa') ? 'number' : 'text';
             fieldsHTML += `
               <div>
                 <label style="font-size:0.85rem; color:#555;">${variable.label}</label><br>
@@ -66,41 +70,11 @@ export function createSpeakerForm(container, onCovariateChange, onSpeakerRename)
         });
 
         fieldsHTML += '</div>';
-
-      } else {
-        // Renderizado por defecto (covariables fijas)
-        fieldsHTML = `
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-            <div>
-              <label style="font-size:0.85rem; color:#555;">Sexo</label><br>
-              <select data-speaker="${speaker.id}" data-key="sexo" style="width:100%; padding:6px;">
-                <option value="">—</option>
-                <option value="masculino">Masculino</option>
-                <option value="femenino">Femenino</option>
-                <option value="otro">Otro</option>
-              </select>
-            </div>
-            <div>
-              <label style="font-size:0.85rem; color:#555;">Edad</label><br>
-              <input type="number" data-speaker="${speaker.id}" data-key="edad" 
-                     style="width:100%; padding:6px;" placeholder="Ej: 45">
-            </div>
-            <div>
-              <label style="font-size:0.85rem; color:#555;">Rol</label><br>
-              <input type="text" data-speaker="${speaker.id}" data-key="rol" 
-                     style="width:100%; padding:6px;" placeholder="entrevistador / paciente">
-            </div>
-            <div>
-              <label style="font-size:0.85rem; color:#555;">Grupo</label><br>
-              <input type="text" data-speaker="${speaker.id}" data-key="grupo" 
-                     style="width:100%; padding:6px;" placeholder="intervención / control">
-            </div>
-          </div>
-        `;
       }
 
       div.innerHTML = `
-        <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:${hasMasterVariables ? '12px' : '0'}; flex-wrap:wrap;">
+          <label style="font-size:0.85rem; color:#555;">Nombre del hablante</label>
           <input type="text" value="${speaker.label}" 
                  data-speaker-id="${speaker.id}"
                  style="font-weight:600; font-size:1.05rem; width:220px; padding:6px 10px; border:1px solid #ccc; border-radius:4px;">
@@ -110,7 +84,7 @@ export function createSpeakerForm(container, onCovariateChange, onSpeakerRename)
       `;
 
       // Evento de renombrar hablante
-      const nameInput = div.querySelector('input[type="text"]');
+      const nameInput = div.querySelector('input[data-speaker-id]');
       nameInput.addEventListener('change', () => {
         const newName = nameInput.value.trim();
         if (newName && newName !== speaker.label) {
@@ -118,7 +92,7 @@ export function createSpeakerForm(container, onCovariateChange, onSpeakerRename)
         }
       });
 
-      // Eventos de covariables
+      // Eventos de covariables dinámicas
       const inputs = div.querySelectorAll('select, input[data-key]');
       inputs.forEach(el => {
         const key = el.dataset.key;
@@ -128,8 +102,8 @@ export function createSpeakerForm(container, onCovariateChange, onSpeakerRename)
 
         el.addEventListener('change', () => {
           let value = el.value;
-          if (key === 'edad' && value) {
-            value = parseInt(value, 10);
+          if (el.type === 'number' && value) {
+            value = Number(value);
           }
           onCovariateChange(speaker.id, key, value);
         });

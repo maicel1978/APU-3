@@ -103,12 +103,41 @@ export function resetSession() {
 export function saveToLocalStorage(session) {
   if (!session) return false;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(createSerializableSession(session)));
     return true;
   } catch (e) {
     console.warn('[APU-03] No se pudo guardar en localStorage:', e);
     return false;
   }
+}
+
+function fileToMeta(file) {
+  if (!file) return null;
+  return {
+    name: file.name || '',
+    size: file.size || 0,
+    type: file.type || '',
+    lastModified: file.lastModified || null
+  };
+}
+
+function createSerializableSession(session) {
+  const { wavFile, sourceFiles, ...rest } = session;
+
+  const serializable = {
+    ...rest,
+    sourceFiles: sourceFiles ? {
+      json: fileToMeta(sourceFiles.json),
+      csv: fileToMeta(sourceFiles.csv),
+      wav: fileToMeta(sourceFiles.wav)
+    } : null
+  };
+
+  if (wavFile && !serializable.audioMeta) {
+    serializable.audioMeta = fileToMeta(wavFile);
+  }
+
+  return serializable;
 }
 
 export function loadFromLocalStorage() {
@@ -117,6 +146,9 @@ export function loadFromLocalStorage() {
     if (!saved) return null;
 
     const parsed = JSON.parse(saved);
+    // Los objetos File/Blob no sobreviven a JSON/localStorage.
+    // Si existe una clave antigua `wavFile`, se descarta para evitar falsos botones de audio.
+    parsed.wavFile = null;
     currentSession = parsed;
     return parsed;
   } catch (e) {

@@ -1,175 +1,268 @@
 # DEVELOPER GUIDE — APU-03
 
 **Versión:** 2026-06-26  
-**Objetivo:** Facilitar que otros desarrolladores o agentes puedan entender, modificar y extender APU-03 de forma ordenada.
+**Objetivo:** Guía técnica para mantener y extender APU-03 sin romper la metodología del ecosistema APU.
 
 ---
 
-## 1. Estructura del Proyecto
+## 1. Stack y principios
 
-```
+- Vanilla JavaScript ES2022+ Modules.
+- Sin frameworks.
+- Sin build step.
+- App estática local-first.
+- Core sin DOM.
+- UI separada de lógica de negocio.
+- No se suben datos a servidores.
+
+---
+
+## 2. Estructura actual
+
+```text
 APU-03/
-├── index.html                 # Interfaz principal
+├── index.html
 ├── src/
-│   ├── core/                  # Lógica de negocio (sin DOM)
+│   ├── core/
+│   │   ├── audio-segment.js          # Audio opcional por segmento
+│   │   ├── covariate-loader.js       # Clinical VarOps
+│   │   ├── enrichment-calculator.js  # Estadísticas
+│   │   ├── error-handler.js
+│   │   ├── export-controller.js      # Exportaciones testeables
 │   │   ├── file-validation.js
-│   │   ├── session-controller.js
-│   │   ├── speaker-manager.js
-│   │   ├── enrichment-calculator.js
-│   │   ├── export-controller.js
-│   │   └── covariate-loader.js      # ← Carga de variables flexibles
-│   ├── ui/                    # Capa de interfaz
-│   │   ├── app.js
-│   │   ├── table-renderer.js
-│   │   ├── speaker-form.js
-│   │   └── search.js
-│   └── workers/               # (Reservado para futuro)
-├── docs/                      # Documentación
-├── tests/                     # Pruebas
-├── INICIAME.bat / .ps1
+│   │   ├── session-controller.js     # Sesión + localStorage
+│   │   └── speaker-manager.js
+│   └── ui/
+│       ├── app.js                    # Orquestación UI
+│       ├── search.js
+│       ├── speaker-form.js
+│       └── table-renderer.js
+├── docs/
+├── tests/
 ├── serve.py
+├── package.json
 ├── netlify.toml
 └── vercel.json
 ```
 
-**Regla importante:** 
-- `src/core/` → Solo lógica (sin manipular DOM)
-- `src/ui/` → Solo interfaz y eventos
+Regla:
+
+- `src/core/` no debe manipular DOM.
+- `src/ui/` puede usar DOM y llamar a `core`.
 
 ---
 
-## 2. Cómo Ejecutar el Proyecto
+## 3. Cómo ejecutar
 
 ```bash
-# Opción recomendada
 python serve.py
+```
 
-# O
+o:
+
+```bash
 python -m http.server 8080
 ```
 
-Abre: `http://localhost:8080`
+Abrir:
+
+```text
+http://localhost:8080
+```
+
+No usar `file://`.
 
 ---
 
-## 3. Convenciones de Código
+## 4. Pruebas
 
-- Usar **Vanilla JavaScript** (sin frameworks).
-- Cada archivo debe tener **menos de 350 líneas** (preferiblemente).
-- Usar nombres descriptivos y en inglés para funciones.
-- Los archivos de Core **no deben** manipular el DOM.
-- Los archivos de UI pueden llamar a funciones del Core.
-- Usar `console.log` con prefijo `[APU-03]` para depuración.
+```bash
+npm test
+```
 
----
+Ejecuta:
 
-## 4. Cómo Añadir Nuevas Funcionalidades
+- `tests/core-smoke.mjs`
+- `tests/audio-segment.test.mjs`
+- `tests/covariate-loader.test.mjs`
+- `tests/export-controller.test.mjs`
+- `tests/static-audit.mjs`
 
-### Ejemplo: Añadir una nueva exportación
-
-1. Modificar `src/core/export-controller.js`
-2. Añadir una nueva función (ej: `exportCustomFormat()`)
-3. Añadir el botón en `index.html`
-4. Manejar el evento en `src/ui/app.js`
-
-### Ejemplo: Añadir un nuevo campo de covariable
-
-- Si es fijo → modificar `speaker-form.js`
-- Si es dinámico → se maneja automáticamente con `covariate-loader.js`
+Cuando modifiques una funcionalidad, actualiza o añade pruebas.
 
 ---
 
-## 5. Cómo Extender las Covariables Flexibles
+## 5. Lógica contextual de UI
 
-El sistema de covariables flexibles está diseñado para ser **extensible**.
+### 1 hablante
 
-### Flujo actual:
+Mostrar:
 
-1. El usuario carga un archivo maestro (`.json`)
-2. `covariate-loader.js` lo procesa
-3. `speaker-form.js` renderiza los campos dinámicamente
+- tabla,
+- texto editable,
+- audio por segmento si hay WAV,
+- exportaciones.
 
-### Para añadir soporte a nuevos tipos de variables:
+Ocultar:
 
-Modifica la función de renderizado en `speaker-form.js` dentro del bloque:
+- columna hablante,
+- renombrado,
+- unión,
+- covariables.
 
-```js
-if (hasMasterVariables) {
-    // Aquí se renderizan los campos dinámicamente
+### 2+ hablantes
+
+Mostrar:
+
+- columna hablante,
+- panel de hablantes,
+- renombrado,
+- unión con selector visual.
+
+Covariables solo si hay Clinical VarOps cargado.
+
+---
+
+## 6. Sesión y persistencia
+
+Archivo:
+
+```text
+src/core/session-controller.js
+```
+
+Reglas:
+
+- Guardar inmediatamente cambios relevantes.
+- No persistir `File`/`Blob`.
+- Guardar metadata de audio, no el binario.
+- Al restaurar sesión, `wavFile` debe ser `null` y el usuario debe recargar audio si desea reproducirlo.
+
+---
+
+## 7. Audio
+
+Archivos:
+
+```text
+src/core/audio-segment.js
+src/ui/app.js
+src/ui/table-renderer.js
+```
+
+APU-03 no procesa audio. Solo reproduce WAV localmente.
+
+Reglas:
+
+- aceptar WAV,
+- recomendar WAV preparado por APU-01,
+- usar `sourceAudio` de APU-02 para comparación de nombres,
+- no reproducir segmentos con duración cero,
+- limpiar listener y timer previos antes de reproducir otro segmento,
+- mostrar duración en tabla.
+
+Limitación: `HTMLAudioElement` no ofrece precisión acústica de laboratorio.
+
+---
+
+## 8. Clinical VarOps
+
+Archivo:
+
+```text
+src/core/covariate-loader.js
+```
+
+Acepta:
+
+- `.clinical`
+- `.json`
+
+Estructura requerida:
+
+```json
+{
+  "project": {},
+  "variables": []
 }
 ```
 
-**Recomendación:** Mantener la compatibilidad con el sistema de covariables fijas.
+Tipos aceptados:
+
+- `Nominal Dicotómica`
+- `Nominal Politómica`
+- `Ordinal`
+- `Cuantitativa Discreta`
+- `Cuantitativa Continua`
+
+Reglas:
+
+- `name` en `snake_case`,
+- sin duplicados,
+- `description` obligatoria,
+- `metadata` obligatoria,
+- cualitativas con categorías,
+- cuantitativas con rango numérico válido.
+
+No añadir covariables fijas al modo básico.
 
 ---
 
-## 6. Cómo Añadir Nuevas Exportaciones
+## 9. Exportaciones
 
-1. Crear la función en `export-controller.js`
-2. Añadir el botón en `index.html` con `data-export="nombre"`
-3. Manejar el caso en `app.js`:
+Archivo:
 
-```js
-if (action === 'nueva-exportacion') {
-    exportController.exportNuevaExportacion();
-}
+```text
+src/core/export-controller.js
 ```
 
----
+Funciones puras exportadas para test:
 
-## 7. Cómo Modificar la Interfaz (UI)
+- `buildJSONOutput(session)`
+- `buildCSVOutput(session)`
+- `buildManifestOutput(session)`
+- `buildTextBySpeakerOutput(session)`
+- `buildEditedOnlyOutput(session)`
+- `csvEscape(value)`
+- `collectCovariateKeys(speakers)`
 
-- Los cambios visuales van en `index.html`
-- La lógica de renderizado de tablas y formularios está en:
-  - `table-renderer.js`
-  - `speaker-form.js`
+Reglas:
 
-**Consejo:** Evita modificar `app.js` para cambios puramente visuales.
-
----
-
-## 8. Notas de Escalabilidad
-
-### Buenas prácticas actuales:
-
-- Separación clara entre **Core** y **UI**
-- Funcionalidades avanzadas (audio, covariables flexibles) son **opcionales**
-- El archivo `covariate-loader.js` está aislado
-- Las exportaciones están centralizadas en un solo archivo
-
-### Recomendaciones para mantener escalabilidad:
-
-- No mezclar lógica de negocio con DOM
-- Cada nueva funcionalidad avanzada debe ser **explícitamente activada** por el usuario
-- Evitar dependencias externas (mantener Vanilla JS)
-- Documentar cualquier cambio importante en `docs/`
+- recalcular estadísticas antes de exportar,
+- CSV debe escapar todos los campos,
+- CSV debe incluir covariables dinámicas,
+- JSON debe incluir `covariateProject` y `covariateSchema` si existen,
+- manifest debe usar nombres reales cuando estén disponibles,
+- no exportar audio binario.
 
 ---
 
-## 9. Recomendaciones para Agentes Futuros
+## 10. Añadir nuevas funcionalidades
 
-Si otro agente va a continuar el desarrollo de APU-03, se recomienda seguir este orden:
+Orden seguro:
 
-1. Leer primero este documento (`DEVELOPER-GUIDE.md`)
-2. Revisar `APU-03-ARCHITECTURE.md`
-3. Revisar `APU-03-DATA-CONTRACTS.md`
-4. Entender la separación **Core ↔ UI**
-5. Hacer cambios pequeños y probarlos
-6. Actualizar la documentación cuando se añada funcionalidad relevante
-
----
-
-## 10. Contacto y Mantenimiento
-
-Este proyecto forma parte del ecosistema **APU**.
-
-Para mantener la coherencia con el ecosistema, se recomienda:
-
-- Seguir las mismas convenciones de APU-01 y APU-02
-- Mantener el enfoque **local-first** y **sin frameworks**
-- Priorizar la simplicidad para usuarios no técnicos
+1. Definir si es básica o avanzada.
+2. Si es avanzada, exigir acción explícita del usuario.
+3. Implementar lógica pura en `src/core/`.
+4. Conectar UI en `src/ui/`.
+5. Añadir tests.
+6. Actualizar docs.
+7. Ejecutar `npm test`.
 
 ---
 
-**Fin del documento**  
-Creado para facilitar el mantenimiento y la escalabilidad de APU-03.
+## 11. Despliegue estático
+
+- `netlify.toml` publica la raíz.
+- `vercel.json` evita reescrituras agresivas que rompan módulos ES.
+- `index.html` incluye favicon inline para evitar 404 típico.
+
+---
+
+## 12. Recomendaciones finales
+
+- Mantener claridad por encima de sofisticación.
+- No añadir dependencias externas salvo necesidad fuerte.
+- No romper el modo monólogo.
+- No ocultar errores críticos: mostrar mensajes comprensibles.
+- Conservar compatibilidad con APU-01 y APU-02.

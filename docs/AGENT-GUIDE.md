@@ -1,127 +1,203 @@
 # AGENT GUIDE — APU-03
 
 **Versión:** 2026-06-26  
-**Propósito:** Proporcionar contexto claro y preciso para que agentes de IA o desarrolladores puedan trabajar en APU-03 sin generar confusiones ni decisiones incorrectas.
+**Propósito:** Reglas obligatorias para agentes IA o desarrolladores que trabajen en APU-03.
 
 ---
 
-## 1. Propósito de este Documento
+## 1. Identidad del proyecto
 
-Este documento existe para reducir el riesgo de confusión en agentes de IA. Contiene las **reglas del juego**, suposiciones correctas y limitaciones importantes del proyecto.
+APU-03 es una app web **local-first**, **sin frameworks**, orientada a médicos e investigadores no técnicos.
 
-**Importante:**  
-Si eres un agente de IA, **lee primero este documento** antes de proponer cambios o escribir código.
+Su función es refinar salidas de APU-02:
 
----
+- editar texto por segmento,
+- revisar audio por segmento si el usuario carga WAV,
+- corregir/renombrar/unir hablantes cuando hay múltiples hablantes,
+- añadir covariables dinámicas solo con archivo Clinical VarOps,
+- exportar resultados trazables.
 
-## 2. Suposiciones Correctas que Puede Hacer una IA
-
-Una IA **puede asumir** lo siguiente:
-
-- APU-03 es una aplicación **100% local** y **sin frameworks**.
-- La funcionalidad de **covariables flexibles** **solo se activa** cuando el usuario carga explícitamente un archivo maestro de variables.
-- Las covariables flexibles **no deben activarse automáticamente** (ni por número de hablantes ni por cantidad de segmentos).
-- El sistema debe funcionar correctamente **aunque no se cargue ningún archivo maestro**.
-- La aplicación debe mantenerse **simple** para usuarios no técnicos (médicos e investigadores).
-- Se debe priorizar la **claridad** sobre la sofisticación técnica.
+APU-03 **no transcribe**, **no limpia audio** y **no analiza contenido clínico**.
 
 ---
 
-## 3. Reglas de Activación de Funcionalidades Avanzadas
+## 2. Flujo APU correcto
 
-| Funcionalidad              | ¿Se activa automáticamente? | Condición para activarse |
-|---------------------------|-----------------------------|--------------------------|
-| **Audio opcional**        | No                          | El usuario carga explícitamente un archivo WAV |
-| **Covariables flexibles** | No                          | El usuario carga explícitamente un archivo maestro de variables |
-| **Persistencia**          | Sí                          | Siempre está activa (localStorage) |
+```text
+APU-01 → prepara WAV
+APU-02 → transcribe con timestamps
+APU-03 → refina texto/hablantes/microdatos
+APU-04 → limpieza textual
+```
 
-**Regla de oro:**  
-**Nada avanzado debe activarse sin acción explícita del usuario.**
+Regla importante:
 
----
+- APU-01 prepara audio.
+- APU-02 genera transcript.
+- APU-03 solo reproduce audio para revisión humana.
 
-## 4. Flujo Recomendado de Uso
-
-El flujo ideal que debe seguir un usuario es:
-
-1. **Cargar transcripción** (`transcript.json` de APU-02)
-2. **(Opcional)** Cargar audio WAV
-3. **(Opcional y avanzado)** Cargar archivo maestro de variables
-4. Editar texto y hablantes
-5. Exportar resultados
-
-Una IA **no debe** proponer cambiar este orden ni hacer que las funcionalidades opcionales aparezcan por defecto.
+No añadas a APU-03 funciones pesadas de conversión, limpieza acústica o transcripción.
 
 ---
 
-## 5. Qué es Modificable y Qué No
+## 3. Comportamiento contextual obligatorio
 
-| Componente                        | Nivel de Modificabilidad | Comentario |
-|-----------------------------------|---------------------------|----------|
-| `src/core/`                       | Alta                      | Se puede extender con cuidado |
-| `src/ui/`                         | Media-Alta                | Cambios visuales permitidos |
-| Lógica de activación de covariables flexibles | **Baja**            | No modificar sin justificación fuerte |
-| Comportamiento por defecto (sin archivo maestro) | **Muy Baja**     | Debe mantenerse simple |
-| Estructura de carpetas            | Baja                      | Mantener coherencia con APU-01 y APU-02 |
-| `index.html` (estructura general) | Media                     | Cambios visuales permitidos |
+### 3.1 Un solo hablante
 
----
+Mostrar:
 
-## 6. Errores Comunes que Debe Evitar una IA
+- tabla de segmentos,
+- texto editable,
+- reproductor si el usuario cargó audio,
+- botón por segmento si tiene duración reproducible,
+- exportaciones.
 
-Una IA **debe evitar** cometer los siguientes errores:
+Ocultar:
 
-- Asumir que las covariables flexibles siempre están disponibles.
-- Hacer que el archivo maestro de variables se cargue automáticamente.
-- Cambiar el nombre de los hablantes por defecto ("Participante") sin que el usuario lo solicite.
-- Añadir campos de covariables fijos adicionales sin considerar el sistema de variables dinámicas.
-- Modificar la lógica de `covariate-loader.js` sin entender su propósito.
-- Proponer funcionalidades que rompan la simplicidad para usuarios no técnicos.
+- columna de hablante,
+- renombrar hablantes,
+- unir hablantes,
+- covariables.
 
----
+### 3.2 Dos o más hablantes
 
-## 7. Cómo Extender el Proyecto de Forma Segura
+Mostrar:
 
-Si quieres añadir una nueva funcionalidad, sigue este orden:
-
-1. Pregúntate: **¿Esta funcionalidad debe ser opcional o siempre activa?**
-2. Si es avanzada → debe requerir carga explícita por parte del usuario.
-3. Crea el archivo en `src/core/` si es lógica.
-4. Crea/modifica archivos en `src/ui/` si es interfaz.
-5. Actualiza el `DEVELOPER-GUIDE.md` si el cambio es relevante.
-6. Actualiza este documento (`AGENT-GUIDE.md`) si cambia alguna regla importante.
+- columna de hablante,
+- panel de hablantes,
+- renombrado,
+- unión mediante selector visual,
+- covariables dinámicas solo si se cargó Clinical VarOps.
 
 ---
 
-## 8. Referencias Obligatorias
+## 4. Reglas de activación avanzada
 
-Antes de hacer cambios importantes, una IA debe revisar:
+| Funcionalidad | ¿Automática? | Condición |
+|---|---:|---|
+| Audio opcional | No | Usuario carga WAV explícitamente |
+| Covariables Clinical VarOps | No | Usuario carga `.clinical` o `.json` válido |
+| Persistencia | Sí | `localStorage`, solo datos serializables |
 
-- `docs/DEVELOPER-GUIDE.md`
-- `docs/APU-03-ARCHITECTURE.md`
-- `docs/APU-03-DATA-CONTRACTS.md`
-- `src/core/covariate-loader.js` (si toca covariables)
-
----
-
-## 9. Resumen para Agentes de IA
-
-| Pregunta                              | Respuesta |
-|---------------------------------------|---------|
-| ¿Puedo activar covariables flexibles automáticamente? | **No** |
-| ¿Debo mantener la simplicidad para usuarios no técnicos? | **Sí** |
-| ¿Las funcionalidades avanzadas deben ser explícitas? | **Sí** |
-| ¿Puedo modificar la lógica de activación de covariables flexibles? | **Solo con justificación fuerte** |
-| ¿Debo priorizar claridad sobre complejidad? | **Sí** |
+**Regla de oro:** nada avanzado debe activarse sin acción explícita del usuario.
 
 ---
 
-## 10. Nota Final
+## 5. Clinical VarOps
 
-Este documento existe para proteger la **coherencia y simplicidad** del proyecto.  
-Cualquier cambio que vaya en contra de las reglas aquí establecidas debe ser **explícitamente justificado**.
+APU-03 solo debe aceptar el contrato inferido de la app de planificación Clinical VarOps:
+
+```json
+{
+  "project": {},
+  "variables": []
+}
+```
+
+Tipos permitidos:
+
+- `Nominal Dicotómica`
+- `Nominal Politómica`
+- `Ordinal`
+- `Cuantitativa Discreta`
+- `Cuantitativa Continua`
+
+Reglas importantes:
+
+- `name` debe estar en `snake_case`.
+- No se permiten nombres duplicados.
+- Cualitativas requieren categorías.
+- Cuantitativas requieren rango numérico `min <= max`.
+- No inventar covariables fijas en modo básico.
+
+Archivo clave:
+
+```text
+src/core/covariate-loader.js
+```
 
 ---
 
-**Fin del documento**  
-Creado para que agentes de IA y desarrolladores trabajen de forma alineada con la visión del proyecto.
+## 6. Audio
+
+APU-03 acepta WAV para reproducción local por segmento.
+
+Preferencia del ecosistema:
+
+```text
+*_prepared.wav
+```
+
+producido por APU-01.
+
+Reglas:
+
+- no convertir audio,
+- no limpiar audio,
+- no almacenar audio binario en `localStorage`,
+- usar `sourceAudio` de APU-02 para advertir si el WAV no coincide,
+- no reproducir segmentos con `end <= start`,
+- limpiar listeners previos antes de reproducir otro segmento.
+
+Archivo clave:
+
+```text
+src/core/audio-segment.js
+```
+
+---
+
+## 7. Errores comunes que debes evitar
+
+- Mostrar covariables en modo básico.
+- Mostrar controles de hablante en monólogos.
+- Activar covariables por número de hablantes o segmentos.
+- Persistir archivos `File`/`Blob` en `localStorage`.
+- Meter lógica DOM en `src/core/`.
+- Romper exportaciones CSV con comas/comillas/saltos de línea.
+- Cambiar el contrato Clinical VarOps sin actualizar docs y tests.
+- Usar librerías externas sin justificación fuerte.
+
+---
+
+## 8. Antes de modificar código
+
+Lee:
+
+1. `docs/APU-03-ARCHITECTURE.md`
+2. `docs/APU-03-DATA-CONTRACTS.md`
+3. `docs/DEVELOPER-GUIDE.md`
+4. `docs/MANUAL-TEST-CHECKLIST.md`
+
+Si tocas covariables:
+
+- revisar `src/core/covariate-loader.js`,
+- actualizar `tests/covariate-loader.test.mjs`.
+
+Si tocas audio:
+
+- revisar `src/core/audio-segment.js`,
+- actualizar `tests/audio-segment.test.mjs`.
+
+Si tocas exportaciones:
+
+- revisar `src/core/export-controller.js`,
+- actualizar `tests/export-controller.test.mjs`.
+
+---
+
+## 9. Pruebas obligatorias
+
+Ejecutar siempre:
+
+```bash
+npm test
+```
+
+No consideres terminado un cambio si falla algún test.
+
+---
+
+## 10. Principio final
+
+APU-03 debe ser **simple por defecto** y **potente solo cuando el usuario lo pide explícitamente**.

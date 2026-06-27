@@ -13,6 +13,7 @@ import { createSpeakerForm } from './speaker-form.js';
 import { createSearch } from './search.js';
 import { createExportController } from '../core/export-controller.js';
 import { loadMasterVariablesFile } from '../core/covariate-loader.js';
+import { checkAudioFileMatch, getSegmentDuration, isPlayableSegment, isSupportedAudioFile } from '../core/audio-segment.js';
 
 const sessionController = createSessionController();
 
@@ -27,6 +28,8 @@ const exportButtons = document.getElementById('export-buttons');
 let tableRenderer = null;
 let speakerForm = null;
 let currentSession = null;
+let activeAudioStopHandler = null;
+let activeAudioTimer = null;
 
 function showStatus(msg, type = 'info') {
   statusEl.textContent = msg;
@@ -51,8 +54,55 @@ function updateStatusBadges() {
 
   if (currentSession) {
     if (badgeJson) badgeJson.style.display = 'inline';
-    if (currentSession.wavFile && badgeAudio) badgeAudio.style.display = 'inline';
+    if (badgeAudio) badgeAudio.style.display = currentSession.wavFile ? 'inline' : 'none';
+  } else {
+    if (badgeJson) badgeJson.style.display = 'none';
+    if (badgeAudio) badgeAudio.style.display = 'none';
   }
+}
+
+function persistCurrentSession({ recalculateStats = false } = {}) {
+  if (!currentSession) return false;
+  if (recalculateStats) {
+    calculateSpeakerStats(currentSession);
+  }
+  return sessionController.saveToLocalStorage(currentSession);
+}
+
+function showSessionStatus(prefix = '✅ Sesión cargada') {
+  if (!currentSession) return;
+  const editedCount = currentSession.segments.filter(s => s.edited).length;
+  const audioNote = currentSession.audioMeta && !currentSession.wavFile
+    ? ' • audio no restaurado'
+    : currentSession.wavFile
+      ? ' • audio cargado'
+      : '';
+  showStatus(`${prefix}: ${currentSession.segments.length} segmentos • ${currentSession.speakers.length} hablantes • ${editedCount} editados${audioNote}`);
+}
+
+function updateSessionSummary() {
+  const summaryEl = document.getElementById('session-summary');
+  if (!summaryEl) return;
+
+  if (!currentSession) {
+    summaryEl.style.display = 'none';
+    summaryEl.textContent = '';
+    return;
+  }
+
+  const editedCount = currentSession.segments.filter(segment => segment.edited).length;
+  const hasMasterVariables = currentSession.masterVariables && currentSession.masterVariables.length > 0;
+  const audioState = currentSession.wavFile
+    ? 'audio cargado'
+    : currentSession.audioMeta
+      ? 'audio pendiente de recargar'
+      : 'sin audio';
+  const variableState = hasMasterVariables
+    ? `${currentSession.masterVariables.length} variables cargadas`
+    : 'modo básico sin covariables';
+
+  summaryEl.textContent = `Resumen: ${currentSession.segments.length} segmentos · ${currentSession.speakers.length} hablante(s) · ${editedCount} editado(s) · ${audioState} · ${variableState}`;
+  summaryEl.style.display = 'block';
 }
 
 function initUI() {
@@ -178,8 +228,16 @@ async function handleFiles(fileList) {
 
     validateTranscriptJson(jsonData);
 
+    const replaceCurrentSession = currentSession
+      ? confirm('Ya existe una sesión cargada. ¿Deseas reemplazarla?')
+      : false;
+
+    if (currentSession && !replaceCurrentSession) {
+      return;
+    }
+
     try {
-      currentSession = sessionController.loadSession(validation.files, jsonData);
+      currentSession = sessionController.loadSession(validation.files, jsonData, replaceCurrentSession);
     } catch (e) {
       if (e.message === 'ERR_SESSION_ALREADY_LOADED') {
         const replace = confirm('Ya existe una sesión cargada. ¿Deseas reemplazarla?');
@@ -244,30 +302,50 @@ async function handleFiles(fileList) {
 function handleAudioFile(file) {
   if (!file) return;
 
-  if (!file.name.toLowerCase().endsWith('.wav')) {
-    alert('Por favor carga un archivo WAV.');
+  if (!currentSession) {
+    alert('Primero debes cargar una transcripción de APU-02 antes de cargar audio.');
+    showStatus('Carga primero la transcripción JSON; el audio es opcional y se carga después.', 'error');
     return;
   }
 
+  if (!isSupportedAudioFile(file)) {
+    alert('Por favor carga un archivo WAV preparado por APU-01.');
+    return;
+  }
+
+  stopActiveSegmentPlayback();
+
   currentSession.wavFile = file;
+  currentSession.audioMeta = {
+    name: file.name,
+    size: file.size,
+    type: file.type,
+    lastModified: file.lastModified,
+    expectedFromTranscript: currentSession.data?.sourceAudio || null
+  };
 
   const audioContainer = document.getElementById('audio-player-container');
   const audioPlayer = document.getElementById('audio-player');
+
+  if (audioPlayer.src) {
+    URL.revokeObjectURL(audioPlayer.src);
+  }
 
   const url = URL.createObjectURL(file);
   audioPlayer.src = url;
   audioContainer.style.display = 'block';
 
-  // Validación básica: advertir si el audio no parece coincidir con el JSON
-  const jsonFileName = currentSession.sourceFiles?.json?.name || '';
-  const audioBase = file.name.replace(/\.[^/.]+$/, "").toLowerCase();
-  const jsonBase = jsonFileName.replace(/\.[^/.]+$/, "").toLowerCase();
-
-  if (jsonFileName && !audioBase.includes(jsonBase) && !jsonBase.includes(audioBase)) {
-    showStatus('⚠️ El audio y la transcripción parecen no coincidir. Verifica que pertenezcan a la misma sesión.', 'error');
+  const match = checkAudioFileMatch(currentSession, file);
+  if (!match.ok) {
+    showStatus(`⚠️ ${match.message} Verifica que pertenezca a la misma sesión.`, 'error');
+  } else if (match.level === 'unknown') {
+    showStatus(`✅ Audio cargado. ${match.message}`);
   } else {
-    showStatus('✅ Audio cargado correctamente. Ahora puedes reproducir segmentos.');
+    showStatus('✅ Audio WAV cargado correctamente. Ahora puedes reproducir segmentos.');
   }
+
+  updateStatusBadges();
+  renderAll();
 }
 
 // Función para manejar el archivo maestro de variables
@@ -282,13 +360,20 @@ async function handleMasterFile(file) {
     const result = await loadMasterVariablesFile(file);
 
     currentSession.masterVariables = result.variables;
+    currentSession.masterVariablesProject = result.project;
+    currentSession.masterVariablesMeta = {
+      name: file.name,
+      size: file.size,
+      type: file.type,
+      lastModified: file.lastModified,
+      schema: result.schema
+    };
 
+    persistCurrentSession();
     showStatus(`✅ ${result.variables.length} variables cargadas del estudio.`);
 
-    // Refrescamos el formulario de hablantes con las nuevas variables
-    if (speakerForm) {
-      speakerForm.renderSpeakers(currentSession.speakers, currentSession);
-    }
+    // Refrescamos la interfaz para mostrar campos dinámicos solo si corresponde.
+    renderAll();
 
   } catch (error) {
     console.error('[APU-03] Error al cargar archivo maestro:', error);
@@ -296,16 +381,91 @@ async function handleMasterFile(file) {
     let message = 'Error al cargar el archivo de variables.';
     
     if (error.message.includes('INVALID_FILE')) {
-      message = 'El archivo debe ser un .json válido.';
+      message = 'El archivo debe ser .json o .clinical válido.';
+    } else if (error.message.includes('INVALID_JSON')) {
+      message = 'El archivo no contiene JSON válido.';
     } else if (error.message.includes('INVALID_STRUCTURE')) {
-      message = 'El archivo maestro no tiene la estructura esperada.';
+      message = 'El archivo maestro debe tener estructura Clinical VarOps: project + variables[].';
     } else if (error.message.includes('NO_VARIABLES')) {
       message = 'El archivo maestro no contiene variables definidas.';
+    } else if (error.message.includes('INVALID_VARIABLE')) {
+      message = `Hay una variable incompleta o inválida en el archivo maestro. ${error.message}`;
+    } else if (error.message.includes('DUPLICATE_VARIABLE')) {
+      message = `Hay variables duplicadas en el archivo maestro. ${error.message}`;
     }
     
     alert(message);
     showStatus('Error al cargar el archivo de variables.', 'error');
   }
+}
+
+function requestSpeakerMerge(sourceSpeakerId) {
+  if (!currentSession || currentSession.speakers.length < 2) return;
+
+  const sourceSpeaker = currentSession.speakers.find(speaker => speaker.id === sourceSpeakerId);
+  const targets = currentSession.speakers.filter(speaker => speaker.id !== sourceSpeakerId);
+  if (!sourceSpeaker || targets.length === 0) return;
+
+  const overlay = document.createElement('div');
+  overlay.style.position = 'fixed';
+  overlay.style.inset = '0';
+  overlay.style.background = 'rgba(15, 23, 42, 0.35)';
+  overlay.style.display = 'flex';
+  overlay.style.alignItems = 'center';
+  overlay.style.justifyContent = 'center';
+  overlay.style.zIndex = '9999';
+
+  const dialog = document.createElement('div');
+  dialog.style.background = '#fff';
+  dialog.style.borderRadius = '10px';
+  dialog.style.padding = '20px';
+  dialog.style.maxWidth = '420px';
+  dialog.style.width = 'calc(100% - 32px)';
+  dialog.style.boxShadow = '0 18px 45px rgba(15, 23, 42, 0.25)';
+
+  dialog.innerHTML = `
+    <h3 style="margin:0 0 8px 0;">Unir hablantes</h3>
+    <p style="margin:0 0 14px 0; color:#475569; font-size:0.92rem;">
+      Vas a unir <strong>${sourceSpeaker.label}</strong> con otro hablante. Los segmentos del hablante seleccionado se reasignarán.
+    </p>
+    <label style="font-size:0.85rem; color:#334155;">Unir con:</label>
+    <select id="merge-target-select" style="width:100%; margin-top:4px; padding:8px; border:1px solid #cbd5e1; border-radius:6px;">
+      ${targets.map(speaker => `<option value="${speaker.id}">${speaker.label} (${speaker.id})</option>`).join('')}
+    </select>
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:18px;">
+      <button id="merge-cancel-btn">Cancelar</button>
+      <button id="merge-confirm-btn" style="background:#334155;color:white;border:none;padding:8px 12px;border-radius:6px;">Unir hablantes</button>
+    </div>
+  `;
+
+  overlay.appendChild(dialog);
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+
+  dialog.querySelector('#merge-cancel-btn').addEventListener('click', close);
+  overlay.addEventListener('click', event => {
+    if (event.target === overlay) close();
+  });
+
+  dialog.querySelector('#merge-confirm-btn').addEventListener('click', () => {
+    const targetId = dialog.querySelector('#merge-target-select').value;
+    const targetSpeaker = currentSession.speakers.find(speaker => speaker.id === targetId);
+
+    if (!targetSpeaker) {
+      close();
+      return;
+    }
+
+    const confirmed = confirm(`¿Confirmas unir "${targetSpeaker.label}" dentro de "${sourceSpeaker.label}"?`);
+    if (!confirmed) return;
+
+    mergeSpeakers(currentSession, sourceSpeakerId, targetId);
+    calculateSpeakerStats(currentSession);
+    renderAll();
+    showStatus('Hablantes unidos y guardados automáticamente.');
+    close();
+  });
 }
 
 function renderAll() {
@@ -317,14 +477,11 @@ function renderAll() {
       tableContainer,
       (segmentId, newLabel) => {
         updateSpeakerLabel(currentSession, segmentId, newLabel);
+        persistCurrentSession({ recalculateStats: true });
         tableRenderer.updateSpeakerInTable(segmentId, newLabel);
       },
       (speakerId) => {
-        const otherId = prompt('ID del hablante con el que unir:');
-        if (otherId) {
-          mergeSpeakers(currentSession, speakerId, otherId);
-          renderAll();
-        }
+        requestSpeakerMerge(speakerId);
       },
       (segmentId, newText) => {
         // Edición de texto
@@ -332,12 +489,13 @@ function renderAll() {
         if (segment) {
           segment.text = newText;
           segment.edited = true;   // ← Marca correcta de edición
+          persistCurrentSession();
 
           // Feedback visual de guardado
           showStatus('Cambios guardados automáticamente', 'info');
           setTimeout(() => {
             if (currentSession) {
-              showStatus(`✅ Sesión cargada: ${currentSession.segments.length} segmentos • ${currentSession.speakers.length} hablantes`);
+              showSessionStatus();
             }
           }, 1400);
         }
@@ -352,12 +510,20 @@ function renderAll() {
       speakerContainer,
       (speakerId, key, value) => {
         addCovariate(currentSession, speakerId, key, value);
+        persistCurrentSession();
+        showStatus('Covariable guardada automáticamente.');
       },
       (speakerId, newLabel) => {
         // Renombrar hablante desde el formulario
         const speaker = currentSession.speakers.find(s => s.id === speakerId);
         if (speaker) {
           speaker.label = newLabel;
+          currentSession.segments.forEach(segment => {
+            if (segment.speakerId === speakerId) {
+              segment.speaker = newLabel;
+            }
+          });
+          persistCurrentSession({ recalculateStats: true });
           renderAll(); // Refrescar toda la interfaz
         }
       }
@@ -372,38 +538,95 @@ function renderAll() {
 
   exportButtons.style.display = 'block';
 
+  updateSessionSummary();
+
   // Guardar automáticamente en localStorage
-  sessionController.saveToLocalStorage(currentSession);
+  persistCurrentSession();
+}
+
+function stopActiveSegmentPlayback() {
+  const audioPlayer = document.getElementById('audio-player');
+
+  if (activeAudioStopHandler && audioPlayer) {
+    audioPlayer.removeEventListener('timeupdate', activeAudioStopHandler);
+  }
+
+  if (activeAudioTimer) {
+    clearTimeout(activeAudioTimer);
+  }
+
+  activeAudioStopHandler = null;
+  activeAudioTimer = null;
+
+  if (audioPlayer && !audioPlayer.paused) {
+    audioPlayer.pause();
+  }
+}
+
+function playSegmentAudio(start, end, { openEnded = false } = {}) {
+  const audioPlayer = document.getElementById('audio-player');
+  const numericStart = Number(start);
+
+  if (!audioPlayer || !currentSession?.wavFile) {
+    alert('No hay archivo de audio cargado para reproducir.');
+    return;
+  }
+
+  if (!Number.isFinite(numericStart) || numericStart < 0) {
+    showStatus('Este segmento no tiene un inicio de audio válido.', 'error');
+    return;
+  }
+
+  let effectiveEnd = Number(end);
+  let shouldStopAtEnd = Number.isFinite(effectiveEnd) && effectiveEnd > numericStart;
+
+  // Caso especial: último segmento sin `end` válido. APU-02 a veces deja el último
+  // segmento con start=end; en ese caso permitimos escuchar desde start hasta el final del WAV.
+  if (openEnded && (!shouldStopAtEnd)) {
+    effectiveEnd = Number(audioPlayer.duration);
+    shouldStopAtEnd = Number.isFinite(effectiveEnd) && effectiveEnd > numericStart;
+  }
+
+  if (!openEnded && !isPlayableSegment({ start: numericStart, end: effectiveEnd })) {
+    showStatus('Este segmento no tiene duración reproducible.', 'error');
+    return;
+  }
+
+  stopActiveSegmentPlayback();
+
+  const tolerance = 0.06; // 60 ms: útil para revisión cualitativa, no análisis acústico exacto.
+
+  audioPlayer.currentTime = numericStart;
+
+  if (shouldStopAtEnd) {
+    const duration = getSegmentDuration({ start: numericStart, end: effectiveEnd });
+
+    activeAudioStopHandler = () => {
+      if (audioPlayer.currentTime >= (effectiveEnd - tolerance)) {
+        stopActiveSegmentPlayback();
+      }
+    };
+
+    audioPlayer.addEventListener('timeupdate', activeAudioStopHandler);
+
+    activeAudioTimer = setTimeout(() => {
+      stopActiveSegmentPlayback();
+    }, Math.max(120, duration * 1000 + 250));
+  } else if (openEnded) {
+    // Si el navegador aún no conoce duration, se reproduce hasta que el audio termine naturalmente.
+    showStatus('Reproduciendo último segmento desde su inicio hasta el final del audio.');
+  }
+
+  audioPlayer.play().catch(() => {
+    stopActiveSegmentPlayback();
+    showStatus('No se pudo iniciar la reproducción. Haz clic nuevamente o revisa el archivo WAV.', 'error');
+  });
 }
 
 // === Soporte de reproducción de audio precisa (start → end) ===
 document.addEventListener('play-segment', (e) => {
-  const { start, end } = e.detail;
-  const audioPlayer = document.getElementById('audio-player');
-
-  if (audioPlayer && currentSession?.wavFile) {
-    audioPlayer.currentTime = start;
-    audioPlayer.play().catch(() => {});
-
-    // Detener automáticamente al llegar al final del segmento (con tolerancia)
-    const stopHandler = () => {
-      const tolerance = 0.08; // 80ms de tolerancia
-      if (audioPlayer.currentTime >= (end - tolerance)) {
-        audioPlayer.pause();
-        audioPlayer.removeEventListener('timeupdate', stopHandler);
-      }
-    };
-    audioPlayer.addEventListener('timeupdate', stopHandler);
-
-    // Fallback por si el segmento es el último
-    setTimeout(() => {
-      if (!audioPlayer.paused && audioPlayer.currentTime >= (end - 0.1)) {
-        audioPlayer.pause();
-      }
-    }, (end - start) * 1000 + 300);
-  } else {
-    alert('No hay archivo de audio cargado para reproducir.');
-  }
+  const { start, end, openEnded } = e.detail;
+  playSegmentAudio(start, end, { openEnded });
 });
 
 // Inicialización
@@ -413,12 +636,18 @@ document.addEventListener('DOMContentLoaded', () => {
   // Verificar si hay sesión guardada
   const savedSession = sessionController.loadFromLocalStorage();
   if (savedSession) {
+    // `loadFromLocalStorage` lee una sesión candidata; no debe bloquear la carga de una nueva transcripción.
+    sessionController.resetSession();
     const persistenceDiv = document.getElementById('persistence-buttons');
     persistenceDiv.style.display = 'block';
 
     document.getElementById('load-saved-btn').addEventListener('click', () => {
       currentSession = savedSession;
-      showStatus('✅ Sesión anterior cargada desde el navegador.');
+      if (currentSession.audioMeta && !currentSession.wavFile) {
+        showStatus('✅ Sesión anterior cargada. Para reproducir audio, vuelve a cargar el archivo de audio opcional.');
+      } else {
+        showStatus('✅ Sesión anterior cargada desde el navegador.');
+      }
       renderAll();
       persistenceDiv.style.display = 'none';
     });

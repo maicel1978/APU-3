@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "python3 -m http.server 8080",
-    "test": "node tests/core-smoke.mjs && node tests/static-audit.mjs",
+    "test": "node tests/core-smoke.mjs && node tests/audio-segment.test.mjs && node tests/covariate-loader.test.mjs && node tests/export-controller.test.mjs && node tests/static-audit.mjs",
     "audit": "node tests/static-audit.mjs"
   },
   "keywords": [

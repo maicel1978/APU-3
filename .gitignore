@@ -17,6 +17,13 @@ npm-debug.log*
 *.tmp
 *.swp
 
+# Archivos locales de prueba / adjuntos de trabajo
+uploads/
+*.wav
+*.mp3
+*.ogg
+*.clinical
+
 # Netlify / Vercel
 .netlify/
 .vercel/
